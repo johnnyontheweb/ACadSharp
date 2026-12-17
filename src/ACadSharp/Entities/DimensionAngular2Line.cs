@@ -1,5 +1,6 @@
 ﻿using ACadSharp.Attributes;
 using CSMath;
+using CSMath.Extensions;
 using CSMath.Geometry;
 
 namespace ACadSharp.Entities
@@ -54,6 +55,9 @@ namespace ACadSharp.Entities
 			{
 				var v1 = this.SecondPoint - this.FirstPoint;
 				var v2 = this.DefinitionPoint - this.AngleVertex;
+				if (v1.IsZero() || v2.IsZero())
+					return 0.0;
+
 				var angle = v1.AngleBetweenVectors(v2);
 
 				var vArc = this.DimensionArc - this.Center;

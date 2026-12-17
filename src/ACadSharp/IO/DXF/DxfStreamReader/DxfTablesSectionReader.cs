@@ -32,7 +32,7 @@ internal class DxfTablesSectionReader : DxfSectionReaderBase
 		{
 
 			if (this._reader.ValueAsString == DxfFileToken.TableEntry)
-				this.readTable();
+				this.ReadTable();
 			else
 				throw new DxfException($"Unexpected token at the beginning of a table: {this._reader.ValueAsString}", this._reader.Position);
 
@@ -44,7 +44,14 @@ internal class DxfTablesSectionReader : DxfSectionReaderBase
 		}
 	}
 
-	private void readTable()
+	/// <summary>
+	/// Reads a single table, from its TABLE token to the matching ENDTAB token.
+	/// </summary>
+	/// <remarks>
+	/// The reader must be positioned at the TABLE token on entry and is positioned at the ENDTAB token on return.
+	/// Exposed so that <see cref="DxfReader"/> can recover tables found outside of the TABLES section.
+	/// </remarks>
+	internal void ReadTable()
 	{
 		Debug.Assert(this._reader.ValueAsString == DxfFileToken.TableEntry);
 
@@ -223,15 +230,12 @@ internal class DxfTablesSectionReader : DxfSectionReaderBase
 
 			if (tableTemplate.CadObject.Contains(template.Name) && this._builder.Configuration.Failsafe)
 			{
+				//Keep the first definition, the duplicated entry is discarded
 				this._builder.Notify($"Duplicated entry with name {template.Name} found in {template.CadObject.ObjectName}", NotificationType.Warning);
+				continue;
+			}
 
-				tableTemplate.CadObject.Remove(template.Name);
-				tableTemplate.CadObject.Add((T)template.CadObject);
-			}
-			else
-			{
-				tableTemplate.CadObject.Add((T)template.CadObject);
-			}
+			tableTemplate.CadObject.Add((T)template.CadObject);
 
 			//Add the object and the template to the builder
 			this._builder.AddTemplate(template);
@@ -245,6 +249,15 @@ internal class DxfTablesSectionReader : DxfSectionReaderBase
 
 		while (this._reader.DxfCode != DxfCode.Start)
 		{
+			//Some applications write entries without a name: the name is left empty
+			//and Table.Add gives the entry a generated one
+			if (this._reader.Code == 2 && string.IsNullOrWhiteSpace(this._reader.ValueAsString))
+			{
+				this._builder.Notify($"Entry without a name found in {template.CadObject.ObjectName} at line {this._reader.Position}", NotificationType.Warning);
+				this._reader.ReadNext();
+				continue;
+			}
+
 			if (!readEntry(template, map.SubClasses[template.CadObject.SubclassMarker]))
 			{
 				this.readCommonTableEntryCodes(template, out bool isExtendedData, map);
@@ -297,6 +310,9 @@ internal class DxfTablesSectionReader : DxfSectionReaderBase
 
 		switch (this._reader.Code)
 		{
+			case 70:
+				tmp.CadObject.Units = (UnitsType)this._reader.ValueAsShort;
+				return true;
 			case 340:
 				tmp.LayoutHandle = this._reader.ValueAsHandle;
 				return true;
@@ -685,6 +701,7 @@ internal class DxfTablesSectionReader : DxfSectionReaderBase
 					template.Segment.ShapeNumber = (short)this._reader.ValueAsInt;
 					break;
 				case 340:
+					template.StyleHandle = this._reader.ValueAsHandle;
 					break;
 				default:
 					this._builder.Notify($"[LineTypeSegment] Unhandeled dxf code {this._reader.Code} with value {this._reader.ValueAsString}, positon {this._reader.Position}", NotificationType.None);

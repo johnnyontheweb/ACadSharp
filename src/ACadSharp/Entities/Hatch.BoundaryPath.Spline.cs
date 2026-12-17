@@ -1,5 +1,6 @@
 ﻿using ACadSharp.Attributes;
 using CSMath;
+using CSMath.Extensions;
 using CSMath.Geometry;
 using System;
 using System.Collections.Generic;
@@ -165,7 +166,7 @@ public partial class Hatch
 			/// <inheritdoc/>
 			public override BoundingBox GetBoundingBox()
 			{
-				return BoundingBox.FromPoints(this.ControlPoints);
+				return BoundingBox.FromPoints(this.ControlPoints.Select(c => new XYZ(c.X, c.Y, 0.0d)));
 			}
 
 			/// <summary>

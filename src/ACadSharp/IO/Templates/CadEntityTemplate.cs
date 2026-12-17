@@ -71,6 +71,11 @@ internal class CadEntityTemplate : CadTemplate<Entity>
 		{
 			this.CadObject.Layer = layer;
 		}
+		else if (!string.IsNullOrEmpty(this.LayerName))
+		{
+			builder.Notify($"Layer {this.LayerName} not found in the LAYER table, created for {this.CadObject.GetType().FullName} with handle {this.CadObject.Handle}", NotificationType.Warning);
+			this.CadObject.Layer = builder.Layers.TryAdd(new Layer(this.LayerName));
+		}
 
 		switch (this.LtypeFlags)
 		{
@@ -111,7 +116,7 @@ internal class CadEntityTemplate : CadTemplate<Entity>
 			this.CadObject.Material = material;
 		}
 
-		if (this.ProxyGraphics != null && !builder.IgnoreProxyGraphics)
+		if (this.ProxyGraphics != null)
 		{
 			this.CadObject.ProxyGeometries.AddRange(ProxyGeometryReader.ReadGeometries(builder, this.ProxyGraphics));
 		}

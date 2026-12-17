@@ -1,4 +1,5 @@
 ﻿using ACadSharp.Attributes;
+using ACadSharp.Extensions;
 using ACadSharp.Tables;
 
 namespace ACadSharp.Objects;
@@ -33,6 +34,23 @@ public partial class TableStyle
 		public bool HasData { get; set; }
 
 		/// <summary>
+		/// Gets the linked table data that owns the current instance.
+		/// </summary>
+		public virtual CadObject Owner
+		{
+			get { return this._owner; }
+			internal set
+			{
+				this._owner = value;
+
+				if (this._owner == null)
+				{
+					this._textStyle = this._textStyle?.CloneTyped();
+				}
+			}
+		}
+
+		/// <summary>
 		/// Gets or sets the property flags for the content format.
 		/// </summary>
 		[DxfCodeValue(90)]
@@ -54,20 +72,48 @@ public partial class TableStyle
 		/// Gets or sets the scale applied to the content.
 		/// </summary>
 		[DxfCodeValue(144)]
-		public double Scale { get; set; }
+		public double Scale { get; set; } = 1.0d;
 
 		/// <summary>
 		/// Gets or sets the text height for the content.
 		/// </summary>
 		[DxfCodeValue(140)]
-		public double TextHeight { get; set; }
+		public double TextHeight { get; set; } = 0.18;
 
 		/// <summary>
 		/// Gets or sets the text style used by the content.
 		/// </summary>
 		//[DxfCodeValue(DxfReferenceType.Handle, 340)]
 		[DxfCodeValue(DxfReferenceType.Name, 7)]
-		public TextStyle TextStyle { get; set; }
+		public TextStyle TextStyle
+		{
+			get
+			{
+				if (this.Owner?.Document != null
+					&& this._textStyle != null
+					&& this.Owner.Document.TextStyles.TryGetValue(this._textStyle.Name, out var textStyle))
+				{
+					this._textStyle = textStyle;
+				}
+				else if (this.Owner?.Document != this._textStyle?.Document)
+				{
+					this._textStyle = this._textStyle?.CloneTyped();
+				}
+
+				return this._textStyle;
+			}
+			set
+			{
+				if (this.Owner?.Document != null)
+				{
+					this._textStyle = this.Owner.Document.TextStyles.TryAdd(value);
+				}
+				else
+				{
+					this._textStyle = value;
+				}
+			}
+		}
 
 		/// <summary>
 		/// Gets or sets the value data type.
@@ -79,12 +125,31 @@ public partial class TableStyle
 		/// Gets or sets the value format string.
 		/// </summary>
 		[DxfCodeValue(300)]
-		public string ValueFormatString { get; set; }
+		public string ValueFormatString { get; set; } = string.Empty;
 
 		/// <summary>
 		/// Gets or sets the value unit type.
 		/// </summary>
 		[DxfCodeValue(93)]
 		public int ValueUnitType { get; set; }
+
+		private CadObject _owner;
+
+		private TextStyle _textStyle = TextStyle.Default;
+
+		/// <summary>
+		/// Creates a copy of the current <see cref="ContentFormat"/> instance.
+		/// </summary>
+		/// <remarks>Performs a memberwise copy and then clones the text style to avoid sharing the same
+		/// <c>TextStyle</c> reference.</remarks>
+		/// <returns>A new <see cref="ContentFormat"/> instance with the same values as the current instance, with <c>Owner</c> set to
+		/// <see langword="null"/> and a cloned <c>TextStyle</c>.</returns>
+		public ContentFormat Clone()
+		{
+			ContentFormat clone = this.MemberwiseClone() as ContentFormat;
+			clone.Owner = null;
+
+			return clone;
+		}
 	}
 }

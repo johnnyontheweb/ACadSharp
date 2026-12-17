@@ -1,4 +1,5 @@
-﻿using ACadSharp.Entities;
+﻿using ACadSharp.Classes;
+using ACadSharp.Entities;
 using ACadSharp.Objects;
 using ACadSharp.Tables;
 using ACadSharp.XData;
@@ -10,11 +11,15 @@ internal abstract class CadTemplate : ICadObjectTemplate
 {
 	public CadObject CadObject { get; set; }
 
+	public DxfClass DxfClass { get; set; }
+
 	public Dictionary<ulong, List<ExtendedDataRecord>> EDataTemplate { get; set; } = new();
 
 	public Dictionary<string, List<ExtendedDataRecord>> EDataTemplateByAppName { get; set; } = new();
 
 	public bool HasBeenBuilt { get; private set; } = false;
+
+	public bool HasDsBinaryData { get; set; }
 
 	public ulong? OwnerHandle { get; set; }
 
@@ -38,7 +43,31 @@ internal abstract class CadTemplate : ICadObjectTemplate
 			this.HasBeenBuilt = true;
 		}
 
-		this.build(builder);
+		try
+		{
+			this.build(builder);
+		}
+		catch (System.Exception)
+		{
+			if (!builder.Configuration.Failsafe)
+				throw;
+
+			builder.Notify($"Failed to build {this.CadObject.GetType().FullName} with handle {this.CadObject.Handle}", NotificationType.Error);
+		}
+
+		if (this.DxfClass != null && this.CadObject is not IDxfClassDefined)
+		{
+			switch (this.CadObject)
+			{
+				case ProxyEntity:
+				case UnknownEntity:
+				case UnknownNonGraphicalObject:
+					break;
+				default:
+					builder.Notify($"{this.CadObject.GetType().FullName} does not implement {nameof(IDxfClassDefined)}", NotificationType.Warning);
+					break;
+			}
+		}
 
 		builder.NotifyProgress(ReadStage.Build, this);
 	}

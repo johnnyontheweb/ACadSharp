@@ -1,5 +1,5 @@
 ﻿using ACadSharp.IO;
-using ACadSharp.IO.DWG;
+using ACadSharp.IO.DWG.DwgStreamReaders;
 using CSMath;
 using CSUtilities.Converters;
 using CSUtilities.IO;
@@ -10,15 +10,18 @@ using System.Text;
 
 namespace ACadSharp.Entities.ProxyGraphics;
 
-public class ProxyGeometryReader
+internal class ProxyGeometryReader
 {
-	internal static IEnumerable<IProxyGeometry> ReadGeometries(CadDocumentBuilder builder, byte[] arr)
+	public static IEnumerable<IProxyGeometry> ReadGeometries(CadDocumentBuilder builder, byte[] arr)
 	{
 		List<IProxyGeometry> geometries = new();
 
 		StreamIO stream = new StreamIO(arr);
 		stream.EndianConverter = new LittleEndianConverter();
-		stream.Encoding = CadUtils.GetListedEncoding(builder.DocumentToBuild.Header.CodePage);
+		if (builder.DocumentToBuild.Header != null)
+		{
+			stream.Encoding = CadUtils.GetListedEncoding(builder.DocumentToBuild.Header.CodePage);
+		}
 
 		var size = stream.ReadInt();
 		var count = stream.ReadInt();
@@ -142,40 +145,11 @@ public class ProxyGeometryReader
 					break;
 			}
 
-			long readDiff = objSize - (stream.Position - pos) - 8;
-			if (readDiff > 0)
-			{
-				//jump not implemented proxies
-				stream.ReadBytes((int)readDiff);
-			}
+			stream.Position = pos - 8 + objSize;
 		}
 
 		return geometries;
 	}
-
-	[Obsolete]
-	private static bool adHasPrimTraits(int a) => (a & 0xFFFFL) != 0;
-
-	[Obsolete]
-	private static bool adPrimsHaveColors(int a) => (a & 0x0001L) != 0;
-
-	[Obsolete]
-	private static bool adPrimsHaveLayers(int a) => (a & 0x0002L) != 0;
-
-	[Obsolete]
-	private static bool adPrimsHaveLineTypes(int a) => (a & 0x0004L) != 0;
-
-	[Obsolete]
-	private static bool adPrimsHaveMarkers(int a) => (a & 0x0020L) != 0;
-
-	[Obsolete]
-	private static bool adPrimsHaveNormal(int a) => (a & 0x0080L) != 0;
-
-	[Obsolete]
-	private static bool adPrimsHaveOrientation(int a) => (a & 0x0400L) != 0;
-
-	[Obsolete]
-	private static bool adPrimsHaveVisibilities(int a) => (a & 0x0040L) != 0;
 
 	private static IProxyGeometry readCircle(StreamIO stream)
 	{
@@ -646,8 +620,13 @@ public class ProxyGeometryReader
 		int edgeCount = 0;
 		for (int i = 0; i < nfaces; i++)
 		{
-			int count = Math.Abs(stream.ReadInt());
-			i += count + 1;
+			int count = stream.ReadInt();
+			if (count < 0)
+			{
+				shell.Holes.Add(shell.Faces.Count);
+				count = Math.Abs(count);
+			}
+			i += count;
 
 			List<int> faceIndices = [];
 			for (int j = 0; j < count; j++)
@@ -751,6 +730,7 @@ public class ProxyGeometryReader
 			shell.VertexTraits = new VertexTraits();
 			if (vertexFlags.HasFlag(PrimitiveFlags.HasNormals))
 			{
+				shell.VertexTraits.Normals = new List<XYZ>();
 				for (int i = 0; i < shell.Vertices.Count; i++)
 				{
 					shell.VertexTraits.Normals.Add(readPoint(stream));
@@ -857,7 +837,7 @@ public class ProxyGeometryReader
 	{
 		ProxySubentPlotStyleName psName = new ProxySubentPlotStyleName();
 
-		psName.Type = (ProxyPlotStyleType)stream.ReadInt();
+		psName.Type = (PlotStyleType)stream.ReadInt();
 		psName.PlotStyleIndex = stream.ReadInt();
 
 		return psName;
@@ -893,7 +873,7 @@ public class ProxyGeometryReader
 				trueColor.Color = Color.ByBlock;
 				break;
 			case ProxyColorMethod.ByColor:
-				trueColor.Color = new Color(b1, b2, b3);
+				trueColor.Color = new Color(b3, b2, b1);
 				break;
 			case ProxyColorMethod.ByACI:
 				trueColor.Color = new Color(b1);
@@ -1050,7 +1030,7 @@ public class ProxyGeometryReader
 		text.BigFontFilename = readPaddedUnicodeString(stream);
 
 		// Padding to align the text to the next 4-byte boundary
-		if (fontDescriptor.FontFilename.Length % 2 == 0)
+		if (text.BigFontFilename.Length % 2 == 0)
 		{
 			stream.ReadShort();
 		}

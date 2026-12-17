@@ -1,4 +1,5 @@
 ﻿using ACadSharp.Entities;
+using ACadSharp.IO.DXF.DxfStreamWriter;
 using ACadSharp.Tables;
 using ACadSharp.XData;
 using CSMath;
@@ -11,16 +12,17 @@ internal abstract partial class DxfSectionWriterBase
 {
 	public event NotificationEventHandler OnNotification;
 
+	public DxfWriterConfiguration Configuration { get; }
+
+	public CadObjectHolder Holder { get; }
+
 	public abstract string SectionName { get; }
 
 	public ACadVersion Version { get { return this._document.Header.Version; } }
 
-	public CadObjectHolder Holder { get; }
-
-	public DxfWriterConfiguration Configuration { get; }
+	protected CadDocument _document;
 
 	protected IDxfStreamWriter _writer;
-	protected CadDocument _document;
 
 	public DxfSectionWriterBase(
 		IDxfStreamWriter writer,
@@ -37,11 +39,16 @@ internal abstract partial class DxfSectionWriterBase
 	public void Write()
 	{
 		this._writer.Write(DxfCode.Start, DxfFileToken.BeginSection);
-		this._writer.Write(DxfCode.SymbolTableName, this.SectionName);
+		this._writer.Write(DxfCode.Name, this.SectionName);
 
 		this.writeSection();
 
 		this._writer.Write(DxfCode.Start, DxfFileToken.EndSection);
+	}
+
+	protected void notify(string message, NotificationType notificationType = NotificationType.None, Exception ex = null)
+	{
+		this.OnNotification?.Invoke(this, new NotificationEventArgs(message, notificationType, ex));
 	}
 
 	protected void writeCadValue(CadValue value)
@@ -49,44 +56,100 @@ internal abstract partial class DxfSectionWriterBase
 		this._writer.Write(93, value.Flags);
 
 		this._writer.Write(90, (int)value.ValueType);
-		switch (value.ValueType)
+		if (!value.IsEmpty)
 		{
-			case CadValueType.Unknown:
-				this._writer.Write(91, 0);
-				break;
-			case CadValueType.Double:
-				this._writer.Write(140, Convert.ToDouble(value.Value));
-				break;
-			case CadValueType.Date:
-				//TODO: Implement date for dxf
-				this._writer.Write(91, 0);
-				break;
-			case CadValueType.General:
-			case CadValueType.String:
-				this.writeLongTextValue(1, 2, (string)value.Value);
-				break;
-			case CadValueType.Point2D:
-			case CadValueType.Point3D:
-				this._writer.Write(11, (XYZ)value.Value);
-				break;
-			case CadValueType.Long:
-				this._writer.Write(91, Convert.ToInt32(value.Value));
-				break;
-			case CadValueType.Handle:
-				var handleObj = value.Value as IHandledCadObject;
-				if (handleObj != null)
-				{
-					this._writer.WriteHandle(330, handleObj);
-				}
-				break;
-			case CadValueType.Buffer:
-			case CadValueType.ResultBuffer:
-				//TODO: Implement date for dxf
-				this._writer.Write(91, 0);
-				break;
+			switch (value.ValueType)
+			{
+				case CadValueType.Unknown:
+					this._writer.Write(91, 0);
+					break;
+				case CadValueType.Double:
+					this._writer.Write(140, Convert.ToDouble(value.Value));
+					break;
+				case CadValueType.Date:
+					if (value.Value is DateTime date)
+					{
+						byte[] array = CadUtils.ToSystemTime(date);
+
+						this._writer.Write(92, array.Length);
+						this._writer.Write(310, array);
+					}
+					break;
+				case CadValueType.General:
+				case CadValueType.String:
+					this.writeLongTextValue(1, 2, (string)value.Value);
+					break;
+				case CadValueType.Point2D:
+				case CadValueType.Point3D:
+					this._writer.Write(11, (XYZ)value.Value);
+					break;
+				case CadValueType.Long:
+					this._writer.Write(91, Convert.ToInt32(value.Value));
+					break;
+				case CadValueType.Handle:
+					var handleObj = value.Value as IHandledCadObject;
+					if (handleObj != null)
+					{
+						this._writer.WriteHandle(330, handleObj);
+					}
+					break;
+				case CadValueType.Buffer:
+				case CadValueType.ResultBuffer:
+					//TODO: Implement date for dxf
+					this._writer.Write(91, 0);
+					break;
+			}
 		}
 
+		this._writer.Write(94, (int)value.Units);
+		this._writer.Write(300, value.Format ?? string.Empty);
+		this._writer.Write(302, value.FormattedValue ?? string.Empty);
 		this._writer.Write(304, DxfFileToken.ValueEnd);
+	}
+
+	protected void writeCommonEntityData(Entity entity)
+	{
+		DxfClassMap map = DxfClassMap.Create<Entity>();
+
+		this._writer.Write(DxfCode.Subclass, DxfSubclassMarker.Entity);
+
+		this._writer.WriteIfNotDefault(8, entity.Layer.Name, Layer.DefaultName);
+
+		this._writer.WriteIfNotDefault(6, entity.LineType.Name, LineType.ByLayerName);
+
+		if (entity.BookColor != null)
+		{
+			this._writer.Write(62, entity.BookColor.Color.GetApproxIndex());
+			this._writer.WriteTrueColor(420, entity.BookColor.Color);
+			this._writer.Write(430, entity.BookColor.Name);
+		}
+		else if (entity.Color.IsTrueColor)
+		{
+			this._writer.WriteTrueColor(420, entity.Color);
+		}
+		else
+		{
+			this._writer.Write(62, entity.Color.Index);
+		}
+
+		if (entity.Transparency.Value >= 0)
+		{
+			this._writer.Write(440, Transparency.ToAlphaValue(entity.Transparency));
+		}
+
+		this._writer.WriteIfNotDefault(48, entity.LineTypeScale, 1.0, map);
+
+		this._writer.WriteIfNotDefault(60, entity.IsInvisible ? (short)1 : (short)0, 0, map);
+
+		if (entity.Owner is BlockRecord record && record.Layout != null)
+		{
+			this._writer.Write(67, record.Layout.IsPaperSpace ? (short)1 : 0);
+		}
+
+		if (this.Version >= ACadVersion.AC1015 && entity.LineWeight != LineWeightType.ByLayer)
+		{
+			this._writer.WriteIfNotDefault(370, entity.LineWeight, LineWeightType.ByLayer, map);
+		}
 	}
 
 	protected void writeCommonObjectData(CadObject cadObject)
@@ -172,6 +235,9 @@ internal abstract partial class DxfSectionWriterBase
 					case ExtendedDataWorldCoordinate wcoord:
 						this._writer.Write(wcoord.Code, (IVector)wcoord.Value);
 						break;
+					case ExtendedDataLayer reference when reference.ResolveReference(this._document) is Layer layer:
+						this._writer.Write(reference.Code, layer.Name);
+						break;
 					case IExtendedDataHandleReference handle:
 						ulong h = handle.Value;
 						if (handle.ResolveReference(this._document) == null)
@@ -190,52 +256,10 @@ internal abstract partial class DxfSectionWriterBase
 		}
 	}
 
-	protected void writeCommonEntityData(Entity entity)
-	{
-		DxfClassMap map = DxfClassMap.Create<Entity>();
-
-		this._writer.Write(DxfCode.Subclass, DxfSubclassMarker.Entity);
-
-		this._writer.Write(8, entity.Layer.Name);
-
-		this._writer.Write(6, entity.LineType.Name);
-
-		if (entity.BookColor != null)
-		{
-			this._writer.Write(62, entity.BookColor.Color.GetApproxIndex());
-			this._writer.WriteTrueColor(420, entity.BookColor.Color);
-			this._writer.Write(430, entity.BookColor.Name);
-		}
-		else if (entity.Color.IsTrueColor)
-		{
-			this._writer.WriteTrueColor(420, entity.Color);
-		}
-		else
-		{
-			this._writer.Write(62, entity.Color.Index);
-		}
-
-		if (entity.Transparency.Value >= 0)
-		{
-			this._writer.Write(440, Transparency.ToAlphaValue(entity.Transparency));
-		}
-
-		this._writer.Write(48, entity.LineTypeScale, map);
-
-		this._writer.Write(60, entity.IsInvisible ? (short)1 : (short)0, map);
-
-		if (entity.Owner is BlockRecord record && record.Layout != null)
-		{
-			this._writer.Write(67, record.Layout.IsPaperSpace ? (short)1 : 0);
-		}
-
-		this._writer.Write(370, entity.LineWeight);
-	}
-
-	protected abstract void writeSection();
-
 	protected void writeLongTextValue(int code, int subcode, string text)
 	{
+		text = text ?? string.Empty;
+
 		while (text.Length > 250)
 		{
 			this._writer.Write(subcode, text.Substring(0, 250));
@@ -244,8 +268,5 @@ internal abstract partial class DxfSectionWriterBase
 		this._writer.Write(code, text);
 	}
 
-	protected void notify(string message, NotificationType notificationType = NotificationType.None, Exception ex = null)
-	{
-		this.OnNotification?.Invoke(this, new NotificationEventArgs(message, notificationType, ex));
-	}
+	protected abstract void writeSection();
 }
